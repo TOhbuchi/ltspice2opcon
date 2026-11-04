@@ -15,6 +15,7 @@ pythonさえインストールすれば、使用方法は簡単です。
 ## 使用方法
 ### pythonのインストール
 [pythonの公式サイト](https://www.python.org/downloads/)などからインストーラーをダウンロードし、pythonをインストールしてください。
+Python 3.14 で動作を確認しています。
 
 ### LTspiceで回路作成
 LTspiceでコンテスト用のオペアンプを作成してください。
