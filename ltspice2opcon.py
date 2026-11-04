@@ -13,6 +13,22 @@
 ###
 
 import glob
+import io
+
+
+def read_netlist(input_file):
+    with open(input_file, 'rb') as read_file:
+        data = read_file.read()
+
+    if data.startswith((b'\xff\xfe', b'\xfe\xff')):
+        return data.decode('utf-16')
+    if b'\x00' in data:
+        return data.decode('utf_16le')
+    try:
+        return data.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        return data.decode('cp932')
+
 
 fname = glob.glob('*.net')  # ”.net”ファイル名を取得
 
@@ -25,16 +41,8 @@ str_search_CR = '0'  # 負荷抵抗など削除する素子を探すためのシ
 # データのあるファイルを読み込む #
 for num_file, input_file in enumerate(fname):
     V = 0  # 電源電圧(V)を記録（正負両電源である場合は絶対値の和）
-    read_file = open(input_file, 'r')  # ”.net”ファイル名を読み取りで開く
-
-    try:  # 文字列を全て読み取り”.net”ファイルがunicodeだと読み取りにエラーがでる
+    with io.StringIO(read_netlist(input_file), newline=None) as read_file:
         read_str = read_file.readlines()
-    except UnicodeError:  # ”.net”ファイルがunicodeだとエラーがでるので、utf-16leを指定して読み込み
-        read_file.close()
-        read_file = open(fname[0], 'r', encoding='utf_16le')
-        read_str = read_file.readlines()
-
-    read_file.close()
 
     # 電源電圧を計算
     for number_V, line_V in enumerate(read_str):
@@ -62,7 +70,7 @@ for num_file, input_file in enumerate(fname):
             write_str.append(line)
 
     write_str.append('.ends \n\n')  # サブサーキットの終了宣言をリストに追加
-    write_file = open(input_file.replace('.net', '.sp'), 'w')  # ”.sp”ファイルを書き込みで開く
+    write_file = open(input_file.replace('.net', '.sp'), 'w', encoding='cp932')  # ”.sp”ファイルを書き込みで開く
     write_file.writelines(write_str)  # ”.sp”ファイルにリストを書き込み
     write_file.flush()
     write_file.close()
