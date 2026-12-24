@@ -42,7 +42,8 @@ str_search_CR = '0'  # 負荷抵抗など削除する素子を探すためのシ
 for num_file, input_file in enumerate(fname):
     V = 0  # 電源電圧(V)を記録（正負両電源である場合は絶対値の和）
     with io.StringIO(read_netlist(input_file), newline=None) as read_file:
-        read_str = read_file.readlines()
+        # 空行を除き、最終行に改行がなくてもほかの行と同じ形にそろえる
+        read_str = [line.rstrip('\n') + '\n' for line in read_file if line.strip()]
 
     # 電源電圧を計算
     for number_V, line_V in enumerate(read_str):
