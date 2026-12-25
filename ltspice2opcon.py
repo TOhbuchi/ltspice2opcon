@@ -14,6 +14,10 @@
 
 import glob
 import io
+import re
+import sys
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
 
 
 def read_netlist(input_file):
@@ -30,36 +34,88 @@ def read_netlist(input_file):
         return data.decode('cp932')
 
 
-fname = glob.glob('*.net')  # ”.net”ファイル名を取得
+SCALE = {'': 0, 'f': -15, 'p': -12, 'n': -9, 'u': -6, 'm': -3,
+         'k': 3, 'meg': 6, 'g': 9, 't': 12}
+NUMBER = r'[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:e[+-]?[0-9]+)?'
+SUFFIX = r'meg|[fpnumkgt]?'
+VALUE = rf'({NUMBER})({SUFFIX})v?'
+RSER = rf' rser={VALUE}'
+AC = rf' ac {VALUE}(?: {VALUE})?'
 
-str_search_V = 'V'  # 電源を探すためのシンボル
-str_search_vdd = 'vdd 0'  # vddを探すためのシンボル
-str_search_vss = '0 vss'  # vssを探すためのシンボル
-str_search_del = ('V', '*', ';', '.')  # 電源、コメントアウト、オプション、出力などを削除する行を探すためのシンボル
+
+def read_voltage(words):
+    """DC の値を読み、Rser と AC の指定は書式だけ確認する。"""
+    text = ' '.join(words).lower().replace('µ', 'u').replace('μ', 'u')
+    match = re.fullmatch(rf'(?:dc )?{VALUE}(?:(?:{RSER})?(?:{AC})?|{AC}{RSER})', text)
+    if not match:
+        raise ValueError
+    number, suffix = match.group(1, 2)
+    return Decimal(number).scaleb(SCALE[suffix])
+
+
+def supply_voltage(lines):
+    # 各電圧を vdd - 0、vss - 0、vdd - vss の向きにそろえる。
+    positive = ('vdd', '0')
+    negative = ('vss', '0')
+    direct = ('vdd', 'vss')
+    pairs = {positive, negative, direct}
+    voltages = {}
+    sources = {}
+    indirect = {}
+    for index, line in enumerate(lines):
+        words = line.partition(';')[0].split()
+        if not words or not words[0].startswith(('V', 'v')):
+            continue
+        if len(words) < 3:
+            raise ValueError(line.rstrip())
+        pair = (words[1].lower(), words[2].lower())
+        if pair not in pairs and pair[::-1] not in pairs:
+            for node in pair:
+                if node in ('vdd', 'vss'):
+                    indirect[node] = line.rstrip()
+            continue
+        if index + 1 < len(lines) and lines[index + 1].lstrip().startswith('+'):
+            raise ValueError('continued voltage source:\n' + line.rstrip() + '\n' + lines[index + 1].rstrip())
+        try:
+            value = read_voltage(words[3:])
+        except (ValueError, InvalidOperation):
+            raise ValueError('invalid voltage: ' + line.rstrip()) from None
+        if pair not in pairs:
+            pair = pair[::-1]
+            value = -value
+        if pair in voltages and voltages[pair] != value:
+            raise ValueError('conflicting voltages:\n' + sources[pair] + '\n' + line.rstrip())
+        voltages[pair] = value
+        sources[pair] = line.rstrip()
+
+    if direct in voltages:
+        voltage = voltages[direct]
+        if positive in voltages and negative in voltages and voltages[positive] - voltages[negative] != voltage:
+            raise ValueError('conflicting voltages:\n' + '\n'.join(sources.values()))
+    else:
+        if positive not in voltages:
+            raise ValueError('no vdd voltage source ' + indirect.get('vdd', ''))
+        if negative not in voltages and 'vss' in indirect:
+            raise ValueError('unknown vss voltage: ' + indirect['vss'])
+        voltage = voltages[positive] - voltages.get(negative, 0)
+    return float(voltage)
+
+
+fname = glob.glob('*.[nN][eE][tT]')  # ”.net”ファイル名を取得
+str_search_del = ('V', 'v', '*', ';', '.')  # 電源、コメントアウト、オプション、出力などを削除する行を探すためのシンボル
 str_search_CR = '0'  # 負荷抵抗など削除する素子を探すためのシンボル。C01やR01等二文字目を0にすること。
 
 # データのあるファイルを読み込む #
 for num_file, input_file in enumerate(fname):
-    V = 0  # 電源電圧(V)を記録（正負両電源である場合は絶対値の和）
     with io.StringIO(read_netlist(input_file), newline=None) as read_file:
         # 空行を除き、最終行に改行がなくてもほかの行と同じ形にそろえる
         read_str = [line.rstrip('\n') + '\n' for line in read_file if line.strip()]
 
     # 電源電圧を計算
-    for number_V, line_V in enumerate(read_str):
-        if line_V[0] == str_search_V:
-            if str_search_vdd in line_V:
-                temp = line_V[line_V.find(str_search_vdd) + 6:-1]
-                temp = temp.replace('m', 'e-3')
-                V = V + float(temp)
-            elif str_search_vss in line_V:
-                temp = line_V[line_V.find(str_search_vss) + 6:-1]
-                temp = temp.replace('m', 'e-3')
-                V = V + float(temp)
-            else:
-                pass
-        else:
-            pass
+    try:
+        V = supply_voltage(read_str)
+    except ValueError as error:
+        sys.exit(f'{input_file}: {error}')
 
     # ファイル書き込み用リストを作成し電源電圧とサブサーキット宣言で初期化
     write_str = ['.param psvoltage=' + str(V) + 'V \n\n', '.subckt opamp inm inp out vdd vss \n']
@@ -71,7 +127,7 @@ for num_file, input_file in enumerate(fname):
             write_str.append(line)
 
     write_str.append('.ends \n\n')  # サブサーキットの終了宣言をリストに追加
-    write_file = open(input_file.replace('.net', '.sp'), 'w', encoding='cp932')  # ”.sp”ファイルを書き込みで開く
+    write_file = open(Path(input_file).with_suffix('.sp'), 'w', encoding='cp932')  # ”.sp”ファイルを書き込みで開く
     write_file.writelines(write_str)  # ”.sp”ファイルにリストを書き込み
     write_file.flush()
     write_file.close()
