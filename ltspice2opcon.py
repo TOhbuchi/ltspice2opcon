@@ -20,18 +20,25 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
+# LTspice が ASCII の文字と同じ意味で読む文字（U+00B5、U+03BC、U+2212）
+TO_ASCII = str.maketrans({'\u00b5': 'u', '\u03bc': 'u', '\u2212': '-'})
+
+
 def read_netlist(input_file):
     with open(input_file, 'rb') as read_file:
         data = read_file.read()
 
     if data.startswith((b'\xff\xfe', b'\xfe\xff')):
-        return data.decode('utf-16')
-    if b'\x00' in data:
-        return data.decode('utf_16le')
-    try:
-        return data.decode('utf-8-sig')
-    except UnicodeDecodeError:
-        return data.decode('cp932')
+        text = data.decode('utf-16')
+    elif b'\x00' in data:
+        text = data.decode('utf_16le')
+    else:
+        try:
+            text = data.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            # cp1252 の µ（0xB5）は、cp932 では半角の「ｵ」になる
+            text = re.sub('(?<=[0-9])\uff75', 'u', data.decode('cp932'))
+    return text.translate(TO_ASCII)
 
 
 SCALE = {'': 0, 'f': -15, 'p': -12, 'n': -9, 'u': -6, 'm': -3,
@@ -45,7 +52,7 @@ AC = rf' ac {VALUE}(?: {VALUE})?'
 
 def read_voltage(words):
     """DC の値を読み、Rser と AC の指定は書式だけ確認する。"""
-    text = ' '.join(words).lower().replace('µ', 'u').replace('μ', 'u')
+    text = ' '.join(words).lower()
     match = re.fullmatch(rf'(?:dc )?{VALUE}(?:(?:{RSER})?(?:{AC})?|{AC}{RSER})', text)
     if not match:
         raise ValueError
@@ -127,6 +134,14 @@ for num_file, input_file in enumerate(fname):
             write_str.append(line)
 
     write_str.append('.ends \n\n')  # サブサーキットの終了宣言をリストに追加
+
+    # 書けない文字があれば、”.sp”ファイルを開く前に止める
+    for line in write_str:
+        try:
+            line.encode('cp932')
+        except UnicodeEncodeError as error:
+            sys.exit(f'{input_file}: cannot write U+{ord(line[error.start]):04X} to .sp: {line.rstrip()}')
+
     write_file = open(Path(input_file).with_suffix('.sp'), 'w', encoding='cp932')  # ”.sp”ファイルを書き込みで開く
     write_file.writelines(write_str)  # ”.sp”ファイルにリストを書き込み
     write_file.flush()

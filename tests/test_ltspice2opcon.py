@@ -57,6 +57,40 @@ class ConvertTests(unittest.TestCase):
                 with self.subTest(encoding=encoding, tail=tail):
                     self.assert_converted(('\n'.join(SUPPLY_LAST) + tail).encode(encoding))
 
+    def assert_elements(self, data, expected):
+        """単電源 1.8 V の .net を変換し、残す素子の行を期待値と比べる。"""
+        result, output = convert(data)
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
+        self.assertEqual(output, '.param psvoltage=1.8V \n\n.subckt opamp inm inp out vdd vss \n'
+                         + expected + '\n.ends \n\n')
+
+    def test_micro_sign(self):
+        for name, micro, encoding in (
+                ('U+00B5 UTF-8', '\u00b5', 'utf-8'), ('U+00B5 BOM 付き UTF-8', '\u00b5', 'utf-8-sig'),
+                ('U+00B5 UTF-16', '\u00b5', 'utf-16'), ('U+00B5 UTF-16LE', '\u00b5', 'utf-16-le'),
+                ('U+03BC UTF-8', '\u03bc', 'utf-8'), ('U+03BC cp932', '\u03bc', 'cp932'),
+                ('0xB5 の 1 バイト', '\u00b5', 'cp1252')):
+            with self.subTest(name):
+                self.assert_elements(f'V1 vdd 0 1.8\nC1 out inm 1{micro}\n'.encode(encoding), 'C1 out inm 1u')
+
+    def test_minus_sign(self):
+        self.assert_supply(['V1 vdd 0 1.8', 'V2 vss 0 \u22121.8'], '.param psvoltage=3.6V \n\n')
+        self.assert_elements('V1 vdd 0 1.8\nI1 out inm \u22121m\n'.encode('utf-8'), 'I1 out inm -1m')
+
+    def test_other_japanese_is_kept(self):
+        line = 'C1 ｵｱ 出力ｵ 1p'
+        self.assert_elements(f'V1 vdd 0 1.8\n{line}\n'.encode('cp932'), line)
+
+    def test_unwritable_character(self):
+        supply = 'V1 vdd 0 1.8'
+        for previous in (None, b'old output\r\n'):
+            with self.subTest(previous=previous):
+                self.assert_rejected([supply, 'R2 out inm 1k', 'R1 caf\u00e9 out 1k'],
+                                     'U+00E9', 'R1 caf', ' out 1k', previous=previous)
+        # 削除する行にだけあるときは変換する
+        self.assert_elements(f'* caf\u00e9\n{supply} ; \u00e9\nR01 caf\u00e9 0 1k\nR1 inm out 1k\n'.encode('utf-8'),
+                             'R1 inm out 1k')
+
     def test_unreadable_supply_makes_no_output(self):
         result, output = convert(b'M1 out inp vss vss nch\nV1 vdd 0 {VDD}\n')
         self.assertNotEqual(result.returncode, 0)
