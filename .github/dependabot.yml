@@ -1,0 +1,14 @@
+# GitHub Actions の action の版を更新する PR を受け取る。
+# workflow は action を commit SHA で固定しているので、
+# Dependabot は SHA と末尾の版のコメントを一緒に更新する。
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    # 全 action の更新を 1 つの PR にまとめる
+    groups:
+      github-actions:
+        patterns:
+          - "*"

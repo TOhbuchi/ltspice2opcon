@@ -81,6 +81,22 @@ class ConvertTests(unittest.TestCase):
         line = 'C1 ｵｱ 出力ｵ 1p'
         self.assert_elements(f'V1 vdd 0 1.8\n{line}\n'.encode('cp932'), line)
 
+    def test_output_bytes_cp932_and_native_line_endings(self):
+        """.sp の文字コードと改行を、ファイル全体のバイト列で確かめる。"""
+        data = 'C1 出力 inm 1p\nV1 vdd 0 1.8\n'.encode('utf-8')
+        # previous を渡すと、改行をそろえずに .sp のバイト列を読める
+        result, output = convert(data, previous=b'')
+        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
+
+        newline = b'\r\n' if sys.platform == 'win32' else b'\n'
+        expected = newline.join([
+            b'.param psvoltage=1.8V ', b'',
+            b'.subckt opamp inm inp out vdd vss ',
+            b'C1 \x8f\x6f\x97\xcd inm 1p',  # 出力
+            b'.ends ', b'', b'',
+        ])
+        self.assertEqual(output, expected)
+
     def test_unwritable_character(self):
         supply = 'V1 vdd 0 1.8'
         for previous in (None, b'old output\r\n'):
